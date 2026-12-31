@@ -15,6 +15,7 @@ from .ipathelper import (
     KAISAI_LONGCHAMP, KAISAI_SHATIN, KAISAI_SANTAANITA,
     KAISAI_DEAUVILLE, KAISAI_DEAUVILE,
     KAISAI_CHURCHILLDOWNS, KAISAI_ABDULAZIZ, KAISAI_ASCOT,
+    KAISAI_BELMONTPARK,
     # 定数: 方式
     HOUSHIKI_NORMAL, HOUSHIKI_FORMATION, HOUSHIKI_BOX,
     HOUSHIKI_WHEEL_1ST, HOUSHIKI_WHEEL_2ND, HOUSHIKI_WHEEL_3RD,
@@ -41,7 +42,7 @@ from .ipathelper import (
     WEEKDAY_THURSDAY, WEEKDAY_FRIDAY, WEEKDAY_SATURDAY,
     SUCCESS, UNSUCCESS, FAILED_CHUOU, FAILED_CHIHOU,
     FAILED_COMMUNICATE_CHUOU, FAILED_COMMUNICATE_CHIHOU,
-    FAILED_OUT_OF_SERVICE,
+    FAILED_OUT_OF_SERVICE, RESULT_UNKNOWN, PARTIALLY_PURCHASED,
     # 定数: 列数・上限
     UMABAN_COLUMN_COUNT, UMABAN_TICKET_COLUMN_COUNT, WIN5_RACE_COUNT,
     MAX_TOTAL_AMOUNT_PER_SEND, MAX_WIN5_AUTO_BET_COUNT,
@@ -61,11 +62,13 @@ from .ipathelper import (
     ST_NOTICE_DATA, ST_NOTICE_ITEM, ST_NOTICE_DATA_INTERNAL,
     ST_KAISAI_DATA, ST_KAISAI_ITEM, ST_KAISAI_RACE,
     ST_KAISAI_DATA_INTERNAL, ST_KAISAI_ITEM_INTERNAL,
+    ST_VENUE_RESULT, ST_LAST_RESULT,
     # 関数
     login, logout, deposit, withdraw, get_purchase_data,
     get_bet_instance, get_bet_instance_win5, bet, bet_win5,
     set_auto_deposit_flag, get_odds, get_race_card, get_notice,
     set_log_callback, bet_win5_auto, get_kaisai_list,
+    get_purchase_summary, get_receipt_numbers, get_last_result,
 )
 import ipathelper.ipathelper as _core
 
@@ -167,6 +170,20 @@ def _init():
 
     _core.lib.ReleaseKaisaiData.restype = None
     _core.lib.ReleaseKaisaiData.argtypes = [POINTER(ST_KAISAI_DATA_INTERNAL)]
+
+    # 以下の3つは後から追加された関数。旧版のDLLでも import は成功するよう、
+    # 存在するときだけ設定する(無い場合は呼び出した時点でエラーになる)。
+    if hasattr(_core.lib, "GetPurchaseSummary"):
+        _core.lib.GetPurchaseSummary.restype = c_uint
+        _core.lib.GetPurchaseSummary.argtypes = [c_void_p]
+
+    if hasattr(_core.lib, "GetReceiptNumbers"):
+        _core.lib.GetReceiptNumbers.restype = c_uint
+        _core.lib.GetReceiptNumbers.argtypes = [POINTER(c_uint), c_uint, POINTER(c_uint)]
+
+    if hasattr(_core.lib, "GetLastResult"):
+        _core.lib.GetLastResult.restype = c_uint
+        _core.lib.GetLastResult.argtypes = [POINTER(ST_LAST_RESULT)]
 
     if maxsize > 2 ** 32:
         windll.kernel32.FreeLibrary.argtypes = [wintypes.HMODULE]

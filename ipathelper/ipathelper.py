@@ -117,6 +117,15 @@ FAILED_COMMUNICATE_CHIHOU = 32
 # 特に地方競馬は営業時間外に必ずこの状態になる(メンテナンス中も同じ状態になり区別できない)。
 # このフラグが立った場合、即座のリトライは必ず失敗する。時間をおいて再試行すること。
 FAILED_OUT_OF_SERVICE = 64
+# 結果不明。購入の確定、または入出金の実行を送信したが、結果を確認できなかった。
+# 失敗を表す他のフラグと併せて立つ(SUCCESS とは同時に立たない)。
+# 成立している可能性があるため、そのまま再実行しないこと(二重購入・二重入金になり得る)。
+# 購入履歴と残高を get_purchase_data() で確認してから判断する。
+RESULT_UNKNOWN = 128
+# 途中で失敗したが、一部の馬券は購入済み。失敗を表す他のフラグと併せて立つ。
+# 同じ買い目をそのまま渡し直すと二重に購入する。
+# 購入済みの件数と金額は get_last_result() で確認できる。
+PARTIALLY_PURCHASED = 256
 
 # 買い目の列数
 UMABAN_COLUMN_COUNT = 3         # ST_BET_DATA.Umaban の要素数
@@ -157,7 +166,7 @@ _log_handler = None
 class ST_TICKET_DATA:
     def __init__(self):
         self.DayFlag = 0
-        self.ReceiptNo = 0
+        self.ReceiptNo = 0   # 受付番号。256以上は0になる(正確な番号は get_receipt_numbers())
         self.Hour = 0
         self.Minute = 0
         self.Kingaku = 0
@@ -316,6 +325,33 @@ class ST_KAISAI_ITEM_INTERNAL(Structure):
 class ST_KAISAI_DATA_INTERNAL(Structure):
     _fields_ = [("KaisaiCount", c_uint), ("KaisaiData", c_void_p)]
 
+class ST_VENUE_RESULT(Structure):
+    '''
+        会場ごとの処理結果(ST_LAST_RESULT の各フィールド)。
+
+        HttpStatus   : 最後に受信した応答の HTTP ステータス。応答を受信していなければ 0
+        BetCount     : 購入が確定した件数。同じ会場の買い目は渡した順に購入するため、
+                       先頭からこの件数までが購入済み。応援馬券は単勝と複勝の2件、
+                       WIN5 は組み合わせ1通りを1件として数える
+        BetAmount    : 購入が確定した金額の合計(円)
+        ErrorCode    : I-PAT が最後に返したエラーコード。無ければ空
+        ErrorMessage : I-PAT が最後に返したエラーメッセージ。無ければ空
+
+        ErrorCode / ErrorMessage は UTF-8 の bytes のため、利用時に .decode('utf-8') する。
+    '''
+    _fields_ = [("HttpStatus", c_uint), ("BetCount", c_uint), ("BetAmount", c_uint), \
+        ("ErrorCode", c_char * 16), ("ErrorMessage", c_char * 512)]
+
+class ST_LAST_RESULT(Structure):
+    '''
+        直前に呼び出したAPIの詳しい結果(get_last_result)。
+
+        Chuou         : 中央競馬(WIN5 を含む)
+        Chihou        : 地方競馬
+        International : 海外競馬の購入。購入以外の海外の処理(オッズ取得など)は Chuou に記録される
+    '''
+    _fields_ = [("Chuou", ST_VENUE_RESULT), ("Chihou", ST_VENUE_RESULT), ("International", ST_VENUE_RESULT)]
+
 
 def set_log_callback(handler, minLevel : int = LOG_LEVEL_INFO) -> None:
     '''
@@ -361,6 +397,11 @@ def login(iNetId : str, id : str, password : str, pars : str) -> int:
 
         受付時間外・メンテナンス中は、それらと併せて FAILED_OUT_OF_SERVICE が立つ。
         この場合の即時リトライは必ず失敗するため、時間をおいて再試行すること。
+
+        片方の会場だけログインできている状態で「同じ認証情報」を指定してもう一度呼ぶと、
+        ログインできていない会場だけにログインする。この場合の SUCCESS は「今回試した会場への
+        ログインに成功した」ことを表し、失敗してもログイン済みの会場はそのまま使える。
+        両方ともログイン済みの場合と、ログイン中に別の認証情報を指定した場合は UNSUCCESS を返す。
     '''
     return lib.Login(iNetId.encode('utf-8'), id.encode('utf-8'), password.encode('utf-8'), pars.encode('utf-8'))
 
@@ -384,7 +425,8 @@ def deposit(depositValue : int, retryCount : int = DEFAULT_RETRY_COUNT) -> int:
 
         retryCount が適用されるのは入金実行前の準備段階のみ。入金の実行そのものは、
         応答を受信できなくてもサーバ側で成立している可能性があるため再送しない
-        (二重入金の防止)。成否は残高への反映で判定する。
+        (二重入金の防止)。成否は残高への反映で判定し、確認できなければ RESULT_UNKNOWN を
+        立てて失敗を返す。この場合は残高を確認するまで再実行しないこと。
 
         即PAT(ネットバンク)会員専用。A-PAT 会員は UNSUCCESS を返す。
         登録口座が PayPay(コード決済アプリ)の場合も利用できず、通信を行わず
@@ -399,8 +441,9 @@ def withdraw(retryCount : int = DEFAULT_RETRY_COUNT) -> int:
         出金後、残高が0になったことを確認できるまで待機し、
         反映を確認できた場合のみ成功を返す。
 
-        retryCount の適用範囲は deposit と同じで、出金の実行そのものは再送しない
-        (二重出金の防止)。deposit と同じく即PAT 会員専用で、
+        retryCount の適用範囲は deposit と同じで、成立したかどうか分からないまま出金の実行を
+        再送することはない(二重出金の防止)。結果を確認できなければ RESULT_UNKNOWN が立つ。
+        deposit と同じく即PAT 会員専用で、
         登録口座が PayPay(コード決済アプリ)の場合は UNSUCCESS を返す。
     '''
     return lib.Withdraw(retryCount)
@@ -417,6 +460,12 @@ def get_purchase_data(purchaseData : ST_PURCHASE_DATA) -> int:
         片方の会場だけ取得に失敗した場合は、取得できた分を返したうえで
         FAILED_CHUOU / FAILED_CHIHOU を立てる(SUCCESS と同時に立つ)。
         履歴の欠けを検出したい場合はこれらのフラグも確認すること。
+
+        一部の受付だけ明細を取得できなかった場合は、SUCCESS と同時に
+        FAILED_COMMUNICATE_CHUOU / FAILED_COMMUNICATE_CHIHOU が立つ。取得できなかった受付も
+        件数に含まれ、DECISIONFLAG_PARSE_FAILED の明細が1件だけ入る(金額は0)。
+
+        残高だけが必要な場合は get_purchase_summary() の方が速い。
 
         明細(ST_TICKET_DATA_DETAIL)から買い目を復元する方法は
         README「購入明細の読み方」を参照。列を機械的に連結すると誤った買い目になる。
@@ -484,6 +533,77 @@ def get_purchase_data(purchaseData : ST_PURCHASE_DATA) -> int:
 
     return returnValue
 
+def _require_export(name : str):
+    '''
+        読み込んだDLLに関数が無い場合に、理由の分かるエラーにする
+    '''
+    if not hasattr(lib, name):
+        raise NotImplementedError(f"読み込んだ IpatHelper.dll は {name} に対応していません(DLLが旧版です)")
+
+def get_purchase_summary(purchaseData : ST_PURCHASE_DATA) -> int:
+    '''
+        残高・購入可能件数・当日/累計の購入額と払戻額だけを取得する
+
+        get_purchase_data と違い馬券の明細を取得しないため、購入件数に関わらず短時間で終わる。
+        TicketCount は 0、TicketData は空になる。
+    '''
+    _require_export("GetPurchaseSummary")
+
+    tempPurchaseData = ST_PURCHASE_DATA_INTERNAL()
+
+    returnValue = lib.GetPurchaseSummary(byref(tempPurchaseData))
+    if (returnValue & SUCCESS) != SUCCESS:
+        return returnValue
+
+    purchaseData.AvailableBetCount = tempPurchaseData.AvailableBetCount
+    purchaseData.Balance = tempPurchaseData.Balance
+    purchaseData.DayPurchase = tempPurchaseData.DayPurchase
+    purchaseData.DayHaraimodosi = tempPurchaseData.DayHaraimodosi
+    purchaseData.TotalPurchase = tempPurchaseData.TotalPurchase
+    purchaseData.TotalHaraimodosi = tempPurchaseData.TotalHaraimodosi
+    purchaseData.TicketCount = 0
+    purchaseData.TicketData = []
+
+    return returnValue
+
+def get_receipt_numbers(receiptNumbers : list) -> int:
+    '''
+        直前の get_purchase_data の受付番号を取得する(通信は行わない)
+
+        ST_TICKET_DATA.ReceiptNo に収まらない 256 以上の受付番号も取得できる。
+        receiptNumbers(リスト)の内容は受付番号で置き換えられる。並びは
+        ST_PURCHASE_DATA.TicketData と同じ(i番目が TicketData[i] の受付番号)。
+        get_purchase_data をまだ呼んでいない場合と失敗した場合は空になる。
+    '''
+    _require_export("GetReceiptNumbers")
+
+    receiptNumbers.clear()
+
+    # まず件数だけを受け取り、必要な大きさの配列を用意してから取得し直す
+    count = c_uint(0)
+    returnValue = lib.GetReceiptNumbers(None, 0, byref(count))
+    if (returnValue & SUCCESS) != SUCCESS or count.value == 0:
+        return returnValue
+
+    capacity = count.value
+    buffer = (c_uint * capacity)()
+    returnValue = lib.GetReceiptNumbers(buffer, capacity, byref(count))
+    if (returnValue & SUCCESS) == SUCCESS:
+        receiptNumbers.extend(buffer[:count.value])
+
+    return returnValue
+
+def get_last_result(lastResult : ST_LAST_RESULT) -> int:
+    '''
+        直前に呼び出したAPIの詳しい結果を取得する(通信は行わない)
+
+        I-PAT が返したエラーコードとメッセージ、購入が確定した件数と金額を会場ごとに確認できる。
+        通信を伴うAPIを呼び出すたびに初期化されるため、失敗した直後に呼び出すこと。
+    '''
+    _require_export("GetLastResult")
+
+    return lib.GetLastResult(byref(lastResult))
+
 def get_bet_instance(kaisai : int, raceNo : int, year : int, month : int, day : int, \
                     houshiki : int, shikibetsu : int, kingaku : int, kaime : str, betData : ST_BET_DATA) -> int:
     '''
@@ -499,6 +619,8 @@ def get_bet_instance(kaisai : int, raceNo : int, year : int, month : int, day : 
         正規化され、betData.Multi が 1 になる。
 
         海外開催では枠連(SHIKIBETSU_BRACKETQUINELLA)を購入できない(UNSUCCESS)。
+        開催日は日本時間の前日〜6日後だけを指定できる。範囲外は UNSUCCESS を返す
+        (投票には曜日しか送られないため、離れた日付を通すと同じ曜日の別の開催を購入してしまう)。
         本関数は通信を行わないため、他のAPIの実行中でも並行して呼び出せる。
     '''
     return lib.GetBetInstance(kaisai, raceNo, year, month, day, houshiki, shikibetsu, kingaku, kaime.encode('utf-8'), byref(betData))
@@ -509,6 +631,8 @@ def get_bet_instance_win5(kingaku : int, year : int, month : int, day : int, kai
 
         金額の上限は get_bet_instance と同じ MAX_TOTAL_AMOUNT_PER_SEND 円。
         馬番は 1〜18 で指定する。get_bet_instance と同じく通信を行わない。
+        買い目はちょうど5レース分でなければならず、過不足があると UNSUCCESS を返す。
+        開催日の範囲も get_bet_instance と同じ(日本時間の前日〜6日後)。
     '''
     return lib.GetBetInstanceWin5(kingaku, year, month, day, kaime.encode('utf-8'), byref(betData))
 
@@ -525,6 +649,11 @@ def bet(betDataList : list, listCount : int, waitMiliSeconds : int = DEFAULT_WAI
 
         応援馬券(SHIKIBETSU_WINPLACE)は送信時に単勝と複勝の2点へ展開される。
         件数・金額の上限は展開後の値で判定される。
+
+        失敗したときは、そのまま再実行してよいかを必ず確認すること。
+        RESULT_UNKNOWN が立っていれば購入が成立している可能性があり、
+        PARTIALLY_PURCHASED が立っていれば一部は購入済みである
+        (件数と金額は get_last_result() で確認できる)。
     '''
     return lib.Bet(betDataList, listCount, waitMiliSeconds)
 
@@ -534,6 +663,7 @@ def bet_win5(betData : ST_BET_DATA_WIN5, waitMiliSeconds : int = DEFAULT_WAIT_TI
 
         1回の購入上限(50組み合わせ)を超える場合は自動的に分割送信する。
         waitMiliSeconds は bet と同じく分割送信の間隔(ms)。
+        途中で失敗した場合の扱いも bet と同じ(RESULT_UNKNOWN / PARTIALLY_PURCHASED)。
     '''
     return lib.BetWin5(betData, waitMiliSeconds)
 
@@ -571,7 +701,8 @@ def set_auto_deposit_flag(enable : bool, depositValue : int = DEPOSIT_DEFAULT_VA
         有効にすると bet / bet_win5 実行時に残高不足を検出した場合、
         自動的に depositValue 円を入金してから購入に移る。
         入金後、残高への反映を最大 confirmTimeout ミリ秒待機し、
-        タイムアウトした場合は購入を中止する。
+        タイムアウトした場合は購入を中止し、RESULT_UNKNOWN を立てる
+        (後から反映される可能性があるため)。同じ bet に含まれる残りの会場の購入も行わない。
         入金しても残高が購入金額に満たない場合は入金を行わず UNSUCCESS を返す。
 
         depositValue は100円単位(enable が False の場合は検証しない)。

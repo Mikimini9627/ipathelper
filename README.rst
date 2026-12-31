@@ -94,6 +94,12 @@ ipathelper
    * - ``FAILED_OUT_OF_SERVICE``
      - 64
      - サービス時間外（``login()`` のみ。下記参照）
+   * - ``RESULT_UNKNOWN``
+     - 128
+     - 結果不明。購入または入出金が **成立している可能性がある**\ （下記参照）
+   * - ``PARTIALLY_PURCHASED``
+     - 256
+     - 失敗したが、一部の馬券は購入済み（下記参照）
 
 ``FAILED_OUT_OF_SERVICE`` は ``login()`` でのみ立ち、``FAILED_CHUOU`` / ``FAILED_CHIHOU`` と
 **併せて**\ 立ちます（どちらの会場かはそちらで判別してください）。
@@ -103,6 +109,28 @@ ipathelper
 - **メンテナンス中も同じ状態**\ になるため、両者は区別できません。
 - このフラグが立った場合、**即座のリトライは必ず失敗します**\ 。時間をおいて再試行してください。
   ID・パスワード誤りや一時的な通信障害とは扱いを分けてください。
+
+失敗したときに再実行してよいか
+==============================
+
+``RESULT_UNKNOWN`` と ``PARTIALLY_PURCHASED`` は、失敗を表す他のフラグと **併せて**\ 立ちます
+（``SUCCESS`` とは同時に立ちません）。どちらかが立っているときに同じ内容をそのまま再実行すると、
+**二重に購入・入金するおそれがあります。**
+
+.. code-block:: python
+
+   ret = bet(betDataList, n)
+
+   if (ret & SUCCESS) == 0:
+       if (ret & RESULT_UNKNOWN) != 0:
+           # 成立している可能性がある。get_purchase_data で履歴と残高を確かめるまで再実行しない
+           print("結果を確認できませんでした。購入履歴と残高を確認してください")
+       if (ret & PARTIALLY_PURCHASED) != 0:
+           # 一部は購入済み。どこまで購入したかを確かめ、残りだけを購入し直す
+           result = ST_LAST_RESULT()
+           get_last_result(result)
+           print(f"購入済み: 中央 {result.Chuou.BetCount} 件 / "
+                 f"地方 {result.Chihou.BetCount} 件 / 海外 {result.International.BetCount} 件")
 
 スレッドセーフ
 ==============
@@ -229,6 +257,8 @@ I-PAT 側でも同じ上限が課されており、
      - キングアブドゥルアジーズ（サウジアラビア）
    * - ``KAISAI_ASCOT``
      - アスコット（イギリス）
+   * - ``KAISAI_BELMONTPARK``
+     - ベルモントパーク（アメリカ）
 
 .. note::
    ``KAISAI_DEAUVILE``\ （``L`` が1つ）は綴りを誤った旧名です。
@@ -503,8 +533,12 @@ ST_BET_DATA
 
 .. code-block:: python
 
+   from datetime import date
+
+   today = date.today()  # 開催日（日本時間の前日〜6日後だけを指定できる）
+
    betData = ST_BET_DATA()
-   get_bet_instance(KAISAI_TOKYO, 11, 2026, 4, 5,
+   get_bet_instance(KAISAI_TOKYO, 11, today.year, today.month, today.day,
                     HOUSHIKI_NORMAL, SHIKIBETSU_WIN, 100, "1", betData)
 
    print(betData.TotalAmount)  # 合計購入金額（円）
@@ -623,7 +657,7 @@ ST_PURCHASE_DATA
      - 購入日（1:当日 / 2:前日）
    * - ``ReceiptNo``
      - int
-     - 受付番号
+     - 受付番号。256 以上は 0 になります（正確な番号は `get_receipt_numbers`_ で取得できます）
    * - ``Hour``
      - int
      - 購入時刻（時）。時刻を読み取れなかった受付では 0
@@ -736,8 +770,14 @@ I-PAT へログインします。中央競馬と地方競馬の両方へログ�
      - ``FAILED_CHUOU | FAILED_CHIHOU``
    * - 受付時間外・メンテナンス中
      - 上記に加えて ``FAILED_OUT_OF_SERVICE``
-   * - 既ログイン
+   * - 両方ともログイン済み / ログイン中に別の認証情報を指定
      - ``UNSUCCESS``
+
+**片方の会場だけログインできている状態で、同じ認証情報を指定してもう一度呼ぶと、
+ログインできていない会場だけにログインします。**
+中央だけログインした後、地方の受付時間になってから地方を追加するときに使えます。
+この場合の ``SUCCESS`` は「今回試した会場へのログインに成功した」ことを表し、
+失敗してもログイン済みの会場はそのまま使えます。
 
 .. code-block:: python
 
@@ -791,7 +831,8 @@ deposit
 
 - 入金指示の完了後、入金額が残高へ加算されたことを確認できるまで待機し、
   **反映を確認できた場合のみ成功** を返します。
-  ``set_auto_deposit_flag()`` の ``confirmTimeout``\ （既定 10 秒）以内に反映されない場合は失敗です。
+  ``set_auto_deposit_flag()`` の ``confirmTimeout``\ （既定 10 秒）以内に反映されない場合は、
+  ``RESULT_UNKNOWN`` を立てて失敗を返します。**残高を確認するまで再実行しないでください。**
 - 中央競馬へのログインが有効な場合は中央を優先し、失敗時は地方へフォールバックします。
   ただし入金の実行に進んだ後は、その系統で失敗しても地方へフォールバックしません。
 - 登録口座の金融機関は自動的に判定します
@@ -845,7 +886,7 @@ I-PAT 残高を登録口座へ全額出金します。
 
 - 出金額の指定は不要です。残高の全額が出金対象となります。
 - 出金指示の完了後、**残高が 0 になったことを確認できた場合のみ成功** を返します。
-  ``confirmTimeout`` 以内に反映されない場合は失敗です。
+  ``confirmTimeout`` 以内に反映されない場合は ``RESULT_UNKNOWN`` を立てて失敗を返します。
 - リトライの適用範囲・二重出金の防止・即PAT 会員専用・PayPay（アプリ）非対応である点は
   ``deposit()`` と同じです。
 
@@ -893,7 +934,9 @@ set_auto_deposit_flag
      - int
      - 残高反映の確認タイムアウト（ms）。デフォルト: 10,000（``DEFAULT_CONFIRM_TIMEOUT``）
 
-- 入金後、残高への反映を最大 ``confirmTimeout`` ms 待機します。タイムアウトした場合は購入を中止します。
+- 入金後、残高への反映を最大 ``confirmTimeout`` ms 待機します。タイムアウトした場合は購入を中止し、
+  ``RESULT_UNKNOWN`` を立てます（入金が後から反映される可能性があるためです）。
+  同じ ``bet()`` に含まれる残りの会場の購入も行いません。
 - 入金しても残高が購入金額に満たない場合は、入金を行わず ``UNSUCCESS`` を返します。
 - ``depositValue`` は ``enable=False`` の場合は検証されません。
 - ``confirmTimeout`` は自動入金だけでなく、``deposit()`` / ``withdraw()`` の
@@ -953,6 +996,9 @@ get_bet_instance
 
 成功すると ``betData.TotalAmount`` に合計購入金額が格納されます。
 
+- 開催日は **日本時間の前日〜6日後だけ**\ を指定できます。範囲外の日付は ``UNSUCCESS`` を返します。
+  投票で送られるのは日付ではなく曜日だけのため、離れた日付をそのまま通すと
+  「同じ曜日の別の開催」の馬券を購入してしまうからです。
 - 馬番は **1〜18**\ （海外開催は 1〜24）の範囲で指定してください。
   範囲外の馬番が含まれる場合、その馬番を無視するのではなく ``UNSUCCESS`` を返します
   （指定より少ない点数で購入されるのを防ぐためです）。
@@ -1031,6 +1077,10 @@ bet
 - 開催場に応じて中央・地方・海外の適切なエンドポイントへ自動的に振り分けます。
 - 購入前に残高と購入可能件数を確認します。自動入金が有効な場合は残高不足時に自動入金します。
 - 1回の送信あたりの合計購入金額が 1,000,000円 を超える場合は、送信せずに ``UNSUCCESS`` を返します。
+- **途中で失敗した場合、それまでに購入した分は取り消されません。** この場合は ``PARTIALLY_PURCHASED`` が立ちます。
+  購入済みの件数と金額は `get_last_result`_ で確認できます。
+- 購入の確定を送信した後に応答を得られなかった場合は ``RESULT_UNKNOWN`` が立ちます。
+  購入が成立している可能性があるため、**購入履歴を確認するまで再実行しないでください**\ 。
 
 .. note::
 
@@ -1081,6 +1131,8 @@ WIN5 の買い目文字列は必ず **5レース分** を ``-`` で区切って�
    各レース1頭ずつ              -> "1-2-3-4-5"
    一部のレースで複数頭指定     -> "1,2-3-4,5-6-7,8"
 
+- レース数に過不足がある場合は ``UNSUCCESS`` を返します。
+- 開催日の範囲は ``get_bet_instance()`` と同じ（日本時間の前日〜6日後）です。
 - ``get_bet_instance()`` と同じく内部ロックを取りません。
 
 bet_win5
@@ -1107,6 +1159,7 @@ bet_win5
      - 分割購入時のリクエスト間隔（ms）。デフォルト: 1,000（``DEFAULT_WAIT_TIME``）
 
 - 1回の購入上限（**50 組み合わせ**\ ）を超える場合は自動的に分割購入します。
+  途中で失敗した場合の扱いは ``bet()`` と同じです（``PARTIALLY_PURCHASED`` / ``RESULT_UNKNOWN``\ ）。
 
 .. note::
 
@@ -1134,6 +1187,10 @@ get_purchase_data
        if (ret & FAILED_CHIHOU) != 0:
            print("※地方の履歴が欠けています")
 
+       # 一部の受付だけ明細を取得できなかった場合はこちらが立つ
+       if (ret & (FAILED_COMMUNICATE_CHUOU | FAILED_COMMUNICATE_CHIHOU)) != 0:
+           print("※取得できていない受付があります")
+
 **中央と地方の両方に投票した場合**
 
 購入履歴は会場ごとに別々に保持されているため、**ログイン済みの会場すべてから取得して連結**\ します。
@@ -1156,6 +1213,11 @@ get_purchase_data
   ``FAILED_CHIHOU`` を立てます。この場合 ``SUCCESS`` と **同時に**\ 立つため、
   履歴の欠けを検出したいときはこれらのフラグも確認してください。
   両方失敗した場合のみ ``SUCCESS`` は立ちません。
+- **一部の受付だけ明細を取得できなかった場合**\ は、取得できた分を返したうえで
+  ``FAILED_COMMUNICATE_CHUOU`` / ``FAILED_COMMUNICATE_CHIHOU`` を ``SUCCESS`` と同時に立てます。
+  取得できなかった受付も件数に含まれ、`解析できなかった明細`_ が 1 件だけ入ります
+  （この受付の金額は 0 になります）。
+- 残高だけが必要な場合は、明細を取得しない `get_purchase_summary`_ の方が速く終わります。
 - 受付時刻を読み取れなかった受付は、その受付を捨てるのではなく ``Hour`` / ``Minute`` が
   ``0`` のまま返されます。金額・明細は正常です。
 
@@ -1168,6 +1230,81 @@ get_purchase_data
 
    ネイティブ側で確保されたメモリは ``get_purchase_data()`` 内部で自動的に解放されます。
    利用者側での解放処理は不要です（返却される ``ST_PURCHASE_DATA`` は Python 側にコピー済みです）。
+
+get_purchase_summary
+====================
+
+残高・購入可能件数・当日/累計の購入額と払戻額だけを取得します。
+``get_purchase_data()`` と違い馬券の明細を取得しないため、購入件数に関わらず短時間で終わります。
+
+.. code-block:: python
+
+   purchaseData = ST_PURCHASE_DATA()
+   ret = get_purchase_summary(purchaseData)
+   if (ret & 1) == 1:
+       print(f"残高: {purchaseData.Balance} 円")
+
+- ``TicketCount`` は 0、``TicketData`` は空のリストになります。
+
+get_receipt_numbers
+===================
+
+直前の ``get_purchase_data()`` の受付番号を取得します。通信は行いません。
+
+.. code-block:: python
+
+   purchaseData = ST_PURCHASE_DATA()
+   get_purchase_data(purchaseData)
+
+   receiptNumbers = []
+   ret = get_receipt_numbers(receiptNumbers)
+   # receiptNumbers[i] が purchaseData.TicketData[i] の受付番号
+
+- ``ST_TICKET_DATA.ReceiptNo`` では表せない **256 以上の受付番号**\ も取得できます。
+- 渡したリストの内容は受付番号で置き換えられます。
+- ``get_purchase_data()`` をまだ呼んでいない場合と失敗した場合は空になります。
+
+get_last_result
+===============
+
+直前に呼び出した API の詳しい結果を取得します。通信は行いません。
+
+.. code-block:: python
+
+   result = ST_LAST_RESULT()
+   ret = get_last_result(result)
+   print(result.Chuou.ErrorCode.decode('utf-8'), result.Chuou.ErrorMessage.decode('utf-8'))
+
+``ST_LAST_RESULT`` は ``Chuou``\ （中央競馬。WIN5 を含む）・ ``Chihou``\ （地方競馬）・
+``International``\ （海外競馬の購入）の 3 つを持ち、それぞれ次の内容（``ST_VENUE_RESULT``\ ）です。
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 10 60
+
+   * - フィールド名
+     - 型
+     - 説明
+   * - ``HttpStatus``
+     - int
+     - 最後に受信した応答の HTTP ステータス（受信していなければ 0）
+   * - ``BetCount``
+     - int
+     - 購入が確定した件数。渡した順に購入するため、その会場の **先頭からこの件数までが購入済み**\ です
+   * - ``BetAmount``
+     - int
+     - 購入が確定した金額の合計（円）
+   * - ``ErrorCode``
+     - bytes
+     - I-PAT が最後に返したエラーコード（UTF-8。無ければ空）
+   * - ``ErrorMessage``
+     - bytes
+     - I-PAT が最後に返したエラーメッセージ（UTF-8。無ければ空）
+
+- 応援馬券は単勝と複勝の 2 件、WIN5 は組み合わせ 1 通りを 1 件として数えます。
+- 結果が不明な購入（``RESULT_UNKNOWN``\ ）は ``BetCount`` に含まれません。
+- 海外競馬の購入以外の処理（海外のオッズ取得など）は ``Chuou`` に記録されます。
+- 通信を伴う API を呼び出すたびに初期化されるため、**失敗した直後に**\ 呼び出してください。
 
 get_odds
 ========
@@ -1483,17 +1620,21 @@ WIN5 を「セレクト」または「ランダム」で購入します。買い
 - 点数の上限は 50 点（``MAX_WIN5_AUTO_BET_COUNT``）で、``bet_win5`` と違い **分割送信は行いません**\ 。
 - 合計金額はサーバが生成した買い目から算出され、1,000,000 円（``MAX_TOTAL_AMOUNT_PER_SEND``）を
   超える場合は送信せずに ``UNSUCCESS`` を返します。
+- 開催日の範囲は ``get_bet_instance()`` と同じ（日本時間の前日〜6日後）です。
 - WIN5 は中央競馬のみ対応です。
 
 .. code-block:: python
 
+   from datetime import date
    from ipathelper import bet_win5_auto, WIN5_AUTO_SELECT, WIN5_AUTO_RANDOM
 
+   today = date.today()  # 開催日
+
    # ランダムで 10 点 × 100円
-   ret = bet_win5_auto(WIN5_AUTO_RANDOM, None, 10, 100, 2026, 8, 9)
+   ret = bet_win5_auto(WIN5_AUTO_RANDOM, None, 10, 100, today.year, today.month, today.day)
 
    # セレクト: 1R の軸だけ決めて 20 点 × 100円
-   ret = bet_win5_auto(WIN5_AUTO_SELECT, "6,0,0,0,0", 20, 100, 2026, 8, 9)
+   ret = bet_win5_auto(WIN5_AUTO_SELECT, "6,0,0,0,0", 20, 100, today.year, today.month, today.day)
 
 set_log_callback
 ================
@@ -1812,7 +1953,10 @@ WIN5 の判定は ``BetFlag`` で行うのが確実です。
 - **1 件も解析できなかった場合は** ``get_purchase_data()`` **自体が失敗します。**
   空の履歴として黙って返さないためです。
 - 金額は明細ではなく ``ST_TICKET_DATA`` の ``Kingaku`` / ``Payout`` に入っているため、
-  **金額の集計はこの状況でも正しく行えます。**
+  明細の一部だけを解析できなかった場合の金額は正しい値です。
+- **受付ごと取得できなかった場合は、この明細が 1 件だけ入り、** ``Kingaku`` / ``Payout`` **は 0 になります。**
+  この場合は戻り値に ``FAILED_COMMUNICATE_CHUOU`` / ``FAILED_COMMUNICATE_CHIHOU`` も立ちます。
+  金額を集計するときは確認してください。
 
 海外開催の明細
 ==============
@@ -1840,7 +1984,10 @@ WIN5 の判定は ``BetFlag`` で行うのが確実です。
 
 .. code-block:: python
 
+   from datetime import date
    from ipathelper import *
+
+   today = date.today()  # 開催日（日本時間の前日〜6日後だけを指定できる）
 
    def main():
        try:
@@ -1854,7 +2001,7 @@ WIN5 の判定は ``BetFlag`` で行うのが確実です。
            betData = ST_BET_DATA()
            ret = get_bet_instance(
                KAISAI_TOKYO, 11,
-               2026, 4, 5,
+               today.year, today.month, today.day,
                HOUSHIKI_NORMAL, SHIKIBETSU_WIN,
                100, "1",
                betData
@@ -1871,6 +2018,8 @@ WIN5 の判定は ``BetFlag`` で行うのが確実です。
            ret = bet(betDataList, 1)
            if (ret & 1) != 1:
                print("馬券購入に失敗しました。")
+               if (ret & RESULT_UNKNOWN) != 0:
+                   print("購入が成立している可能性があります。購入履歴を確認してください。")
                return
 
            print("購入成功")
@@ -1886,7 +2035,10 @@ WIN5 の判定は ``BetFlag`` で行うのが確実です。
 
 .. code-block:: python
 
+   from datetime import date
    from ipathelper import *
+
+   today = date.today()  # 開催日（日本時間の前日〜6日後だけを指定できる）
 
    def main():
        try:
@@ -1895,20 +2047,21 @@ WIN5 の判定は ``BetFlag`` で行うのが確実です。
                return
 
            bet_list = [
-               # (開催場, R, 年, 月, 日, 方式, 式別, 金額, 買い目)
-               (KAISAI_TOKYO,    11, 2026, 4, 5, HOUSHIKI_NORMAL,    SHIKIBETSU_WIN,      100, "3"),
-               (KAISAI_HANSHIN,  10, 2026, 4, 5, HOUSHIKI_BOX,       SHIKIBETSU_QUINELLA, 200, "1,3,5,7"),
-               (KAISAI_NAKAYAMA,  9, 2026, 4, 5, HOUSHIKI_FORMATION, SHIKIBETSU_TRIFECTA, 100, "1-2,3-4,5"),
+               # (開催場, R, 方式, 式別, 金額, 買い目)
+               (KAISAI_TOKYO,    11, HOUSHIKI_NORMAL,    SHIKIBETSU_WIN,      100, "3"),
+               (KAISAI_HANSHIN,  10, HOUSHIKI_BOX,       SHIKIBETSU_QUINELLA, 200, "1,3,5,7"),
+               (KAISAI_NAKAYAMA,  9, HOUSHIKI_FORMATION, SHIKIBETSU_TRIFECTA, 100, "1-2,3-4,5"),
                # 地方競馬も同じ配列に混在させることができる
-               (KAISAI_OI,        8, 2026, 4, 5, HOUSHIKI_NORMAL,    SHIKIBETSU_EXACTA,   100, "5-8"),
+               (KAISAI_OI,        8, HOUSHIKI_NORMAL,    SHIKIBETSU_EXACTA,   100, "5-8"),
            ]
 
            n = len(bet_list)
            betDataList = (ST_BET_DATA * n)()
 
-           for i, (place, r, y, m, d, houshiki, shikibetsu, kingaku, kaime) in enumerate(bet_list):
+           for i, (place, r, houshiki, shikibetsu, kingaku, kaime) in enumerate(bet_list):
                tmp = ST_BET_DATA()
-               ret = get_bet_instance(place, r, y, m, d, houshiki, shikibetsu, kingaku, kaime, tmp)
+               ret = get_bet_instance(place, r, today.year, today.month, today.day,
+                                      houshiki, shikibetsu, kingaku, kaime, tmp)
                if (ret & 1) != 1:
                    print(f"[{i}] 購入情報の構築に失敗しました。")
                    return
@@ -1923,6 +2076,12 @@ WIN5 の判定は ``BetFlag`` で行うのが確実です。
            if (ret & 8) == 8:
                print("地方競馬の一部または全部が失敗")
 
+           # 失敗しても購入済みの馬券があり得る。同じ配列をそのまま渡し直すと二重に購入する
+           if (ret & PARTIALLY_PURCHASED) != 0:
+               print("一部の馬券は購入済みです。")
+           if (ret & RESULT_UNKNOWN) != 0:
+               print("購入が成立している可能性があります。購入履歴を確認してください。")
+
        finally:
            logout()
 
@@ -1934,7 +2093,10 @@ WIN5 の購入
 
 .. code-block:: python
 
+   from datetime import date
    from ipathelper import *
+
+   today = date.today()  # 開催日（日本時間の前日〜6日後だけを指定できる）
 
    def main():
        try:
@@ -1946,7 +2108,7 @@ WIN5 の購入
 
            # レース1: 1・2番 / レース2: 3番 / レース3: 4・5番 / レース4: 6番 / レース5: 7・8番
            # -> 2x1x2x1x2 = 8通り、計 800円
-           ret = get_bet_instance_win5(100, 2026, 4, 5, "1,2-3-4,5-6-7,8", betDataWin5)
+           ret = get_bet_instance_win5(100, today.year, today.month, today.day, "1,2-3-4,5-6-7,8", betDataWin5)
            if (ret & 1) != 1:
                print("WIN5 購入情報の構築に失敗しました。")
                return
@@ -2002,7 +2164,10 @@ WIN5 の購入
 
 .. code-block:: python
 
+   from datetime import date
    from ipathelper import *
+
+   today = date.today()  # 開催日（日本時間の前日〜6日後だけを指定できる）
 
    def main():
        try:
@@ -2015,7 +2180,7 @@ WIN5 の購入
 
            betData = ST_BET_DATA()
            ret = get_bet_instance(
-               KAISAI_TOKYO, 11, 2026, 4, 5,
+               KAISAI_TOKYO, 11, today.year, today.month, today.day,
                HOUSHIKI_FORMATION, SHIKIBETSU_TRIFECTA,
                100, "1-2,3,4-5,6,7", betData
            )
@@ -2031,6 +2196,9 @@ WIN5 の購入
                print("購入成功")
            else:
                print("購入失敗（残高不足またはタイムアウト）")
+               if (ret & RESULT_UNKNOWN) != 0:
+                   # 入金が後から反映される可能性がある。再実行する前に残高を確認する
+                   print("入金または購入が成立している可能性があります。")
 
        finally:
            logout()
@@ -2122,7 +2290,10 @@ WIN5 の購入
 
 .. code-block:: python
 
+   from datetime import date
    from ipathelper import *
+
+   today = date.today()  # 開催日（日本時間の前日〜6日後だけを指定できる）
 
    # 戻り値のビットフラグを一括確認するユーティリティ関数
    def print_return_value(func_name: str, ret: int):
@@ -2134,6 +2305,8 @@ WIN5 の購入
        if (ret & 16): flags.append("FAILED_COMMUNICATE_CHUOU")
        if (ret & 32): flags.append("FAILED_COMMUNICATE_CHIHOU")
        if (ret & 64): flags.append("FAILED_OUT_OF_SERVICE")
+       if (ret & 128): flags.append("RESULT_UNKNOWN")
+       if (ret & 256): flags.append("PARTIALLY_PURCHASED")
        print(f"[{func_name}] {' | '.join(flags)}")
 
    def main():
@@ -2156,7 +2329,7 @@ WIN5 の購入
                print("警告: 地方競馬ログイン失敗。地方競馬の馬券は購入できません。")
 
            betData = ST_BET_DATA()
-           ret = get_bet_instance(KAISAI_TOKYO, 11, 2026, 4, 5,
+           ret = get_bet_instance(KAISAI_TOKYO, 11, today.year, today.month, today.day,
                                   HOUSHIKI_NORMAL, SHIKIBETSU_WIN, 100, "5", betData)
            print_return_value("get_bet_instance", ret)
 
@@ -2165,6 +2338,10 @@ WIN5 の購入
                betDataList[0] = betData
                ret = bet(betDataList, 1)
                print_return_value("bet", ret)
+
+               # 購入済み、または成立している可能性がある場合は、購入履歴を確認するまで再実行しない
+               if (ret & (RESULT_UNKNOWN | PARTIALLY_PURCHASED)) != 0:
+                   print("購入履歴を確認してください。")
 
                # 通信エラー時は再ログインを試みる
                if (ret & 1) != 1 and (ret & 16) == 16:
