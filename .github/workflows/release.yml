@@ -1,24 +1,9 @@
 name: Release to PyPI
 
-# IpatHelperNative の CI が新しい IpatHelper.dll を push してきたら、
-# パッチバージョンを +1 して build し、PyPI へ公開して bump をコミットする。
+# IpatHelper.dll が更新されたら、パッチバージョンを +1 してビルドし、PyPI へ公開する。
+# 公開後に更新後のバージョンをコミットする。
 #
-# かつてローカルで実行していた deploy_prd.bat / deploy_dev.bat の置き換え。
-# 二重にバージョンを上げる事故を避けるため、それらのバッチは削除済み。
-#
-# 本番 PyPI へは Trusted Publishing (OIDC) で公開するため、API トークンを
-# 保存していない。GitHub が発行する短命の OIDC トークンを PyPI が検証し、
-# その場限りの公開権限を発行する仕組み。事前に PyPI 側で
-# 「Mikimini9627/ipathelper の release.yml からの公開」を publisher として
-# 登録しておく必要がある (未登録だと mint-token が 403 で落ちる)。
-# 動作条件は下の permissions の id-token: write。
-#
-# TestPyPI (手動実行時のみ) は publisher を別途登録する必要があるため、
-# 従来どおり secret TESTPYPI_API_TOKEN を使う。使わないなら未登録でよい。
-#
-# 無限ループにはならない: 下の push トリガーは DLL のパスだけを見ており、
-# かつこのワークフロー自身の bump コミットは GITHUB_TOKEN による push なので
-# ワークフローを再発火させない。
+# PyPI へは Trusted Publishing (OIDC) で公開する。
 
 on:
   push:
@@ -70,7 +55,7 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@v9.0.0
 
-      # deploy_common.bat と同じく [project] テーブルの version だけを +1 する。
+      # [project] テーブルの version だけを +1 する。
       # "version" キーは他テーブルにも現れ得るため、テーブル範囲を切り出してから置換する。
       - name: Bump patch version
         id: bump
@@ -133,7 +118,7 @@ jobs:
             uv publish --trusted-publishing always
           fi
 
-      # 公開が成功したときだけ bump をコミットする (バッチと同じ順序)。
+      # 公開が成功したときだけ bump をコミットする。
       - name: Commit and push the version bump
         if: env.DRYRUN != '1'
         run: |
@@ -142,7 +127,7 @@ jobs:
           git add pyproject.toml
           git diff --cached --quiet && echo "No changes" && exit 0
           git commit -m "Release ${{ steps.bump.outputs.version }} (published to ${TARGET})"
-          # DLL 同期の push と入れ違いになっても落ちないようリベースしてから push する
+          # 他の push と入れ違いになっても落ちないようリベースしてから push する
           git pull --rebase origin master
           git push origin HEAD:master
 

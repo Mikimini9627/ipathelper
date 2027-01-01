@@ -112,7 +112,7 @@ FAILED_CHUOU = 4
 FAILED_CHIHOU = 8
 FAILED_COMMUNICATE_CHUOU = 16
 FAILED_COMMUNICATE_CHIHOU = 32
-# サービス時間外(ログインフォームが提供されていない)。login() でのみ立ち、
+# サービス時間外(I-PAT がログインを受け付けていない)。login() でのみ立ち、
 # FAILED_CHUOU / FAILED_CHIHOU と併せて立つ。最も多い原因は投票受付時間外で、
 # 特に地方競馬は営業時間外に必ずこの状態になる(メンテナンス中も同じ状態になり区別できない)。
 # このフラグが立った場合、即座のリトライは必ず失敗する。時間をおいて再試行すること。
@@ -132,8 +132,7 @@ UMABAN_COLUMN_COUNT = 3         # ST_BET_DATA.Umaban の要素数
 UMABAN_TICKET_COLUMN_COUNT = 5  # 購入明細 HorseNo1〜HorseNo5(WIN5 の5レース分を含む)
 WIN5_RACE_COUNT = 5             # WIN5 のレース数
 
-# 1回の送信あたりの合計購入金額の上限(円)。1点でもこの上限が効くため、
-# 1点あたりの金額の上限も同じ値になる。
+# 1回の送信あたりの合計購入金額の上限(円)。1点あたりの金額の上限も同じ値になる。
 MAX_TOTAL_AMOUNT_PER_SEND = 1000000
 
 MAX_WIN5_AUTO_BET_COUNT = 50    # bet_win5_auto() で生成させられる点数の上限
@@ -143,20 +142,19 @@ DEPOSIT_DEFAULT_VALUE = 1000    # set_auto_deposit_flag() の既定入金額(円
 DEFAULT_CONFIRM_TIMEOUT = 10000 # 残高反映を待つ既定のタイムアウト(ms)
 
 # 分割送信の間隔(ms)。タイムアウトではない。
-# DEFAULT_BET_INTERVAL は DLL 側の既定値。本モジュールの bet()/bet_win5() は
-# より余裕を持たせた DEFAULT_WAIT_TIME を既定で渡す。
+# bet()/bet_win5() の既定値は DEFAULT_WAIT_TIME。間隔を短くしたい場合に DEFAULT_BET_INTERVAL を渡す。
 DEFAULT_BET_INTERVAL = 500
 DEFAULT_WAIT_TIME = 1000
 
-WIN5_AUTO_SELECT = 2    # WIN5 セレクト: 軸馬を指定し、残りはサーバが選ぶ
-WIN5_AUTO_RANDOM = 3    # WIN5 ランダム: すべてサーバが選ぶ
+WIN5_AUTO_SELECT = 2    # WIN5 セレクト: 軸馬を指定し、残りは I-PAT が選ぶ
+WIN5_AUTO_RANDOM = 3    # WIN5 ランダム: すべて I-PAT が選ぶ
 
-LOG_LEVEL_TRACE = 0     # 詳細トレース。入出金失敗時の応答本文の抜粋はこのレベルのみ
+LOG_LEVEL_TRACE = 0     # 詳細トレース。入出金に失敗したときの画面の抜粋はこのレベルのみ
 LOG_LEVEL_INFO = 1      # 情報(既定)
 LOG_LEVEL_WARN = 2      # 警告
 LOG_LEVEL_ERROR = 3     # エラー。失敗した段階・画面ID・タイトルはこのレベル
 
-# ログコールバックの型。DLL側は __cdecl のため CFUNCTYPE(WINFUNCTYPE ではない)。
+# ログコールバックの型。呼び出し規約は __cdecl のため CFUNCTYPE(WINFUNCTYPE ではない)。
 LOG_CALLBACK = CFUNCTYPE(None, c_int, c_char_p)
 
 # ネイティブへ渡したコールバックはGCされるとクラッシュするため参照を保持する
@@ -232,13 +230,13 @@ class ST_NOTICE_DATA:
         self.ItemData = []      # お知らせ一覧(ST_NOTICE_ITEM のリスト)
 
 #構造体マーシャリング用クラス
-# ネイティブ側は unsigned char のため c_ubyte を使う。
+# 1バイトの項目には c_ubyte を使う。
 # c_byte(符号付き)にすると WIN5 明細の 0xFF が -1 として読めてしまう。
 class ST_TICKET_DATA_DETAIL(Structure):
     '''
         馬券1点分の詳細情報。
 
-        購入時の指定そのものではなく、投票内容から復元した値。
+        購入時に指定した方式・買い目の並びと一致するとは限らない。
         HorseNo1〜HorseNo5 の各列が何を指すかは Method(方式)と Type(式別)の
         組み合わせで変わる。列を機械的に "-" で連結すると誤った買い目になる
         (README「購入明細の読み方」を参照)。
@@ -288,12 +286,7 @@ class ST_ENTRY_DETAIL(Structure):
         ("PlaceOddsStatus", c_ubyte), ("PlaceOddsLow", c_uint), ("PlaceOddsHigh", c_uint)]
 
 class ST_RACECARD_DATA_INTERNAL(Structure):
-    # RaceName はレース名(UTF-8のbytes)。ネイティブ側構造体の末尾に追加されたため、
-    # EntryData(ポインタ)の後ろに配置する。
-    # Deadline(発売締切時刻)/RaceStatus(発売状態) も同様に末尾へ追加されている。
-    # ネイティブ側は呼び出し元が確保したこの領域へ書き込むため、
-    # フィールドの順序・型が DLL の ST_RACECARD_DATA と一致していないとメモリ破壊になる。
-    # 末尾へ勝手にフィールドを足さないこと(DLL が書かない領域を読むだけになる)。
+    # DLL が直接書き込む領域のため、フィールドの順序・型を変えないこと。
     _fields_ = [("Place", c_ushort), ("RaceNo", c_ubyte), ("OddsTime", c_char * 8), \
         ("EntryCount", c_uint), ("EntryData", c_void_p), ("RaceName", c_char * 128), \
         ("Deadline", c_char * 8), ("RaceStatus", c_ubyte)]
@@ -329,7 +322,7 @@ class ST_VENUE_RESULT(Structure):
     '''
         会場ごとの処理結果(ST_LAST_RESULT の各フィールド)。
 
-        HttpStatus   : 最後に受信した応答の HTTP ステータス。応答を受信していなければ 0
+        HttpStatus   : 最後に受信した HTTP ステータス。何も受信していなければ 0
         BetCount     : 購入が確定した件数。同じ会場の買い目は渡した順に購入するため、
                        先頭からこの件数までが購入済み。応援馬券は単勝と複勝の2件、
                        WIN5 は組み合わせ1通りを1件として数える
@@ -355,16 +348,15 @@ class ST_LAST_RESULT(Structure):
 
 def set_log_callback(handler, minLevel : int = LOG_LEVEL_INFO) -> None:
     '''
-        DLL内部のログを受け取るハンドラを登録する(Noneで解除)
+        IpatHelper のログを受け取るハンドラを登録する(Noneで解除)
 
         handler は handler(level: int, message: str) の形で呼ばれる。
-        入出金は機械可読なエラーコードを返さないため、失敗の原因を知るには
+        入出金ではエラーコードを取得できないため、失敗の原因を知るには
         このログが唯一の手掛かりになる。失敗した段階・画面ID・タイトルは
-        LOG_LEVEL_ERROR で通知されるが、サーバ側の拒否理由が載る応答本文の抜粋は
+        LOG_LEVEL_ERROR で通知されるが、I-PAT が表示した拒否理由を含む画面の抜粋は
         LOG_LEVEL_TRACE を指定したときのみ通知される(口座番号や残高を含み得る)。
 
-        注意: ハンドラはDLL内部ロックを保持したまま呼ばれるため、
-        ハンドラ内から本モジュールのAPIを呼び返さないこと(デッドロックする)。
+        注意: ハンドラ内から本モジュールのAPIを呼び返さないこと(デッドロックする)。
         またログイン中は中央・地方の2スレッドから同時に呼ばれる。
     '''
     global _log_callback_ref, _log_handler
@@ -372,8 +364,8 @@ def set_log_callback(handler, minLevel : int = LOG_LEVEL_INFO) -> None:
     _log_handler = handler
 
     if handler is None:
-        # 解除時はDLL側が排他ロックを取るため、戻った時点で実行中の呼び出しは無い
-        lib.SetLogCallback(None, minLevel)
+        # 解除から戻った時点で、実行中の呼び出しは無い
+        lib.SetLogCallback(LOG_CALLBACK(), minLevel)    # 引数なしは NULL (None は渡せない)
         _log_callback_ref = None
         return
 
@@ -383,17 +375,19 @@ def set_log_callback(handler, minLevel : int = LOG_LEVEL_INFO) -> None:
             text = message.decode('utf-8', 'replace') if message else ''
             _log_handler(level, text)
         except Exception:
-            pass    # ハンドラ側の例外をネイティブへ伝播させない
+            pass    # ハンドラの例外は無視する
 
-    _log_callback_ref = LOG_CALLBACK(_on_log)
-    lib.SetLogCallback(_log_callback_ref, minLevel)
+    callback = LOG_CALLBACK(_on_log)
+    lib.SetLogCallback(callback, minLevel)
+    # 前のコールバックは、登録が切り替わるまで破棄させない
+    _log_callback_ref = callback
 
 def login(iNetId : str, id : str, password : str, pars : str) -> int:
     '''
         ログイン処理実行
 
         中央競馬と地方競馬へ並列でログインを試み、どちらか一方でも成功すれば
-        SUCCESS が立つ。失敗した系統は FAILED_CHUOU / FAILED_CHIHOU で判別する。
+        SUCCESS が立つ。失敗した会場は FAILED_CHUOU / FAILED_CHIHOU で判別する。
 
         受付時間外・メンテナンス中は、それらと併せて FAILED_OUT_OF_SERVICE が立つ。
         この場合の即時リトライは必ず失敗するため、時間をおいて再試行すること。
@@ -409,8 +403,8 @@ def logout() -> int:
     '''
         ログアウト処理実行
 
-        セッション情報と自動入金設定を初期化する。
-        サーバへの通知に失敗しても後始末は必ず行われ、本関数自体は成功を返す。
+        ログイン状態と自動入金設定を初期化する。
+        通信に失敗した場合もログイン状態は破棄され、本関数自体は成功を返す。
     '''
     return lib.Logout()
 
@@ -424,7 +418,7 @@ def deposit(depositValue : int, retryCount : int = DEFAULT_RETRY_COUNT) -> int:
         set_auto_deposit_flag の confirmTimeout)。
 
         retryCount が適用されるのは入金実行前の準備段階のみ。入金の実行そのものは、
-        応答を受信できなくてもサーバ側で成立している可能性があるため再送しない
+        結果を受信できなくても I-PAT 側で成立している可能性があるため再送しない
         (二重入金の防止)。成否は残高への反映で判定し、確認できなければ RESULT_UNKNOWN を
         立てて失敗を返す。この場合は残高を確認するまで再実行しないこと。
 
@@ -448,12 +442,22 @@ def withdraw(retryCount : int = DEFAULT_RETRY_COUNT) -> int:
     '''
     return lib.Withdraw(retryCount)
 
+def _read_array(elementType, pointer, count : int) -> list:
+    '''
+        DLL が返した配列を、解放後も使えるリストへ複製する
+    '''
+    if not pointer or count <= 0:
+        return []
+
+    size = sizeof(elementType)
+    data = string_at(pointer, size * count)
+    return [elementType.from_buffer_copy(data, i * size) for i in range(count)]
+
 def get_purchase_data(purchaseData : ST_PURCHASE_DATA) -> int:
     '''
         購入状況取得処理実行
 
-        購入履歴は会場ごとに別々に保持されているため、ログイン済みの会場すべてから
-        取得して連結する(中央 → 地方の順)。海外の馬券は中央の履歴に含まれる。
+        ログイン済みの会場すべての履歴をまとめて返す(中央 → 地方の順)。海外の馬券は中央の履歴に含まれる。
         残高・購入可能件数・当日/累計の金額は合算しない(中央・地方は同じ即PAT 口座を
         共有するため、どちらか一方の値をそのまま返す)。
 
@@ -469,69 +473,42 @@ def get_purchase_data(purchaseData : ST_PURCHASE_DATA) -> int:
 
         明細(ST_TICKET_DATA_DETAIL)から買い目を復元する方法は
         README「購入明細の読み方」を参照。列を機械的に連結すると誤った買い目になる。
-
-        ネイティブ側で確保されたメモリは本関数内で解放する。
     '''
     tempPurchaseData = ST_PURCHASE_DATA_INTERNAL()
 
     returnValue = lib.GetPurchaseData(byref(tempPurchaseData))
-    if (returnValue & 1) != 1:
-        return returnValue
-    
-    purchaseData.TicketCount = tempPurchaseData.TicketCount
-    purchaseData.AvailableBetCount = tempPurchaseData.AvailableBetCount
-    purchaseData.Balance = tempPurchaseData.Balance
-    purchaseData.DayPurchase = tempPurchaseData.DayPurchase
-    purchaseData.DayHaraimodosi = tempPurchaseData.DayHaraimodosi
-    purchaseData.TotalPurchase = tempPurchaseData.TotalPurchase
-    purchaseData.TotalHaraimodosi = tempPurchaseData.TotalHaraimodosi
-    purchaseData.TicketCount = tempPurchaseData.TicketCount
+    try:
+        if (returnValue & SUCCESS) != SUCCESS:
+            return returnValue
 
-    if tempPurchaseData.TicketCount <= 0 or not tempPurchaseData.TicketData:
-        lib.ReleasePurchaseData(byref(tempPurchaseData))
-        return returnValue
+        tickets = _read_array(ST_TICKET_DATA_INTERNAL, tempPurchaseData.TicketData, tempPurchaseData.TicketCount)
 
-    allTicketBytes = bytearray(string_at(tempPurchaseData.TicketData, \
-        sizeof(ST_TICKET_DATA_INTERNAL) * tempPurchaseData.TicketCount))
-    
-    for i in range(tempPurchaseData.TicketCount):
-        oneTicketBytes = bytearray(sizeof(ST_TICKET_DATA_INTERNAL))
-        for j in range(sizeof(ST_TICKET_DATA_INTERNAL)):   
-            oneTicketBytes[j] = allTicketBytes[j + i * sizeof(ST_TICKET_DATA_INTERNAL)]
+        purchaseData.AvailableBetCount = tempPurchaseData.AvailableBetCount
+        purchaseData.Balance = tempPurchaseData.Balance
+        purchaseData.DayPurchase = tempPurchaseData.DayPurchase
+        purchaseData.DayHaraimodosi = tempPurchaseData.DayHaraimodosi
+        purchaseData.TotalPurchase = tempPurchaseData.TotalPurchase
+        purchaseData.TotalHaraimodosi = tempPurchaseData.TotalHaraimodosi
+        purchaseData.TicketCount = len(tickets)
 
-        oneTicketData = ST_TICKET_DATA_INTERNAL.from_buffer(oneTicketBytes, 0)
-        tempTicketData = ST_TICKET_DATA()
+        for ticket in tickets:
+            # 明細を持たない受付は空のリストになる(後続の受付は正常に返される)
+            details = _read_array(ST_TICKET_DATA_DETAIL, ticket.DetailData, ticket.DetailCount)
 
-        tempTicketData.DayFlag = oneTicketData.DayFlag
-        tempTicketData.DetailCount = oneTicketData.DetailCount
-        tempTicketData.Hour = oneTicketData.Hour
-        tempTicketData.Minute = oneTicketData.Minute
-        tempTicketData.Kingaku = oneTicketData.Kingaku
-        tempTicketData.Payout = oneTicketData.Payout
-        tempTicketData.ReceiptNo = oneTicketData.ReceiptNo
-
-        # 明細を持たない受付があっても、後続の受付は正常に返される。
-        # ここで打ち切ると以降の馬券をすべて取りこぼすため次の受付へ進む。
-        if oneTicketData.DetailCount <= 0 or not oneTicketData.DetailData:
-            tempTicketData.DetailCount = 0
+            tempTicketData = ST_TICKET_DATA()
+            tempTicketData.DayFlag = ticket.DayFlag
+            tempTicketData.ReceiptNo = ticket.ReceiptNo
+            tempTicketData.Hour = ticket.Hour
+            tempTicketData.Minute = ticket.Minute
+            tempTicketData.Kingaku = ticket.Kingaku
+            tempTicketData.Payout = ticket.Payout
+            tempTicketData.DetailCount = len(details)
+            tempTicketData.DetailData.extend(details)
             purchaseData.TicketData.append(tempTicketData)
-            continue
 
-        allDetailBytes = bytearray(string_at(oneTicketData.DetailData, \
-            sizeof(ST_TICKET_DATA_DETAIL) * oneTicketData.DetailCount))
-
-        for j in range(oneTicketData.DetailCount):
-            oneDetailBytes = bytearray(sizeof(ST_TICKET_DATA_DETAIL))
-            for k in range(sizeof(ST_TICKET_DATA_DETAIL)):
-                oneDetailBytes[k] = allDetailBytes[k + j * sizeof(ST_TICKET_DATA_DETAIL)]
-
-            tempTicketData.DetailData.append(ST_TICKET_DATA_DETAIL.from_buffer(oneDetailBytes, 0))
-        
-        purchaseData.TicketData.append(tempTicketData)
-    
-    lib.ReleasePurchaseData(byref(tempPurchaseData))
-
-    return returnValue
+        return returnValue
+    finally:
+        lib.ReleasePurchaseData(byref(tempPurchaseData))
 
 def _require_export(name : str):
     '''
@@ -615,12 +592,12 @@ def get_bet_instance(kaisai : int, raceNo : int, year : int, month : int, day : 
         (指定より少ない点数で購入されるのを防ぐため)。
 
         合計購入金額は betData.TotalAmount に自動計算されて格納される。
-        マルチ(HOUSHIKI_WHEEL_MULTI_*)を指定すると Kaikata は基底のながし方式に
-        正規化され、betData.Multi が 1 になる。
+        マルチ(HOUSHIKI_WHEEL_MULTI_*)を指定すると Kaikata は対応するながし方式に
+        なり、betData.Multi が 1 になる。
 
         海外開催では枠連(SHIKIBETSU_BRACKETQUINELLA)を購入できない(UNSUCCESS)。
         開催日は日本時間の前日〜6日後だけを指定できる。範囲外は UNSUCCESS を返す
-        (投票には曜日しか送られないため、離れた日付を通すと同じ曜日の別の開催を購入してしまう)。
+        (同じ曜日の別の開催を誤って購入するのを防ぐため)。
         本関数は通信を行わないため、他のAPIの実行中でも並行して呼び出せる。
     '''
     return lib.GetBetInstance(kaisai, raceNo, year, month, day, houshiki, shikibetsu, kingaku, kaime.encode('utf-8'), byref(betData))
@@ -644,11 +621,8 @@ def bet(betDataList : list, listCount : int, waitMiliSeconds : int = DEFAULT_WAI
         waitMiliSeconds はそのときの間隔(ms)で、タイムアウトではない。
         間隔が短いと購入に失敗することがあるため、ネットワーク環境に応じて調整する。
 
-        DLL 側の既定値は DEFAULT_BET_INTERVAL(500ms)だが、本モジュールは
-        より余裕を持たせた DEFAULT_WAIT_TIME(1000ms)を既定で渡す。
-
-        応援馬券(SHIKIBETSU_WINPLACE)は送信時に単勝と複勝の2点へ展開される。
-        件数・金額の上限は展開後の値で判定される。
+        応援馬券(SHIKIBETSU_WINPLACE)は単勝と複勝の2点として数える。
+        購入履歴にも単勝と複勝が別々の馬券として現れる。
 
         失敗したときは、そのまま再実行してよいかを必ず確認すること。
         RESULT_UNKNOWN が立っていれば購入が成立している可能性があり、
@@ -672,20 +646,20 @@ def bet_win5_auto(mode : int, axisUmaban : str, betCount : int, kingaku : int,
     '''
         WIN5を「セレクト」または「ランダム」で購入する(中央競馬のみ)
 
-        買い目を指定する bet_win5 と違い、買い目はサーバが生成する。
+        買い目を指定する bet_win5 と違い、買い目は I-PAT が生成する。
         生成された買い目はそのまま購入されるため、内容を事前に確認する手段は無い。
         実際に購入が行われるため、呼び出す前に必ず利用者の確認を取ること。
 
         mode        : WIN5_AUTO_SELECT(2) / WIN5_AUTO_RANDOM(3)
         axisUmaban  : セレクト時の軸馬番。5レース分をカンマ区切りで指定する(例 "3,0,7,0,0")。
-                      0のレースはサーバが選ぶ。ランダム時は None 可。
+                      0のレースは I-PAT が選ぶ。ランダム時は None 可。
 
                       0(おまかせ)にできるのは 1〜4 レース。次の2つは送信せずに
                       UNSUCCESS を返す。
                         ・すべて0 ("0,0,0,0,0")  ランダムと同じ指定になる。
                           WIN5_AUTO_RANDOM を使うこと
                         ・0が1つも無い ("3,7,1,5,2")  買い目が1通りに決まり、
-                          依頼した点数を生成できない。bet_win5 で直接指定すること
+                          指定した点数を生成できない。bet_win5 で直接指定すること
         betCount    : 生成させる点数(1〜MAX_WIN5_AUTO_BET_COUNT)。分割送信は行わない
         kingaku     : 1点あたりの購入金額(円。100円単位)。合計が
                       MAX_TOTAL_AMOUNT_PER_SEND 円を超える場合は UNSUCCESS を返す
@@ -707,7 +681,7 @@ def set_auto_deposit_flag(enable : bool, depositValue : int = DEPOSIT_DEFAULT_VA
 
         depositValue は100円単位(enable が False の場合は検証しない)。
         confirmTimeout は deposit / withdraw の反映待機にも使われる。
-        自動入金は deposit と同じ経路のため、即PAT 会員専用という制約も同じ。
+        自動入金も deposit と同じく即PAT 会員専用。
     '''
     return lib.SetAutoDepositFlag(enable, depositValue, confirmTimeout)
 
@@ -723,37 +697,22 @@ def get_odds(place : int, raceNo : int, shikibetsu : int, oddsData : ST_ODDS_DAT
         (SHIKIBETSU_BRACKETQUINELLA)を指定すると UNSUCCESS を返す。
         応援馬券(SHIKIBETSU_WINPLACE)はオッズの式別ではないため指定できない。
         指定した開催場がその日開催されていない場合も UNSUCCESS を返す。
-
-        ネイティブ側で確保されたメモリは本関数内で解放する。
     '''
     tempOddsData = ST_ODDS_DATA_INTERNAL()
 
     returnValue = lib.GetOdds(place, raceNo, shikibetsu, byref(tempOddsData))
+    try:
+        oddsData.Place = tempOddsData.Place
+        oddsData.RaceNo = tempOddsData.RaceNo
+        oddsData.OddsTime = tempOddsData.OddsTime.decode('ascii', errors='ignore')
+        oddsData.DetailCount = tempOddsData.DetailCount
 
-    oddsData.Place = tempOddsData.Place
-    oddsData.RaceNo = tempOddsData.RaceNo
-    oddsData.OddsTime = tempOddsData.OddsTime.decode('ascii', errors='ignore')
-    oddsData.DetailCount = tempOddsData.DetailCount
+        if (returnValue & SUCCESS) == SUCCESS:
+            oddsData.OddsDetail.extend(_read_array(ST_ODDS_DETAIL, tempOddsData.DetailData, tempOddsData.DetailCount))
 
-    # 取得失敗・明細なしはここで解放して戻る
-    if (returnValue & 1) != 1 or tempOddsData.DetailCount <= 0 or not tempOddsData.DetailData:
-        lib.ReleaseOddsData(byref(tempOddsData))
         return returnValue
-
-    # ネイティブ側の明細配列をコピー(解放前に取り出す)
-    allDetailBytes = bytearray(string_at(tempOddsData.DetailData, \
-        sizeof(ST_ODDS_DETAIL) * tempOddsData.DetailCount))
-
-    for i in range(tempOddsData.DetailCount):
-        oneDetailBytes = bytearray(sizeof(ST_ODDS_DETAIL))
-        for j in range(sizeof(ST_ODDS_DETAIL)):
-            oneDetailBytes[j] = allDetailBytes[j + i * sizeof(ST_ODDS_DETAIL)]
-
-        oddsData.OddsDetail.append(ST_ODDS_DETAIL.from_buffer(oneDetailBytes, 0))
-
-    lib.ReleaseOddsData(byref(tempOddsData))
-
-    return returnValue
+    finally:
+        lib.ReleaseOddsData(byref(tempOddsData))
 
 def get_race_card(place : int, raceNo : int, raceCard : ST_RACECARD_DATA) -> int:
     '''
@@ -762,7 +721,7 @@ def get_race_card(place : int, raceNo : int, raceCard : ST_RACECARD_DATA) -> int
         各出走馬の枠番・馬番・馬名・性齢・馬体重・騎手・斤量・調教師・
         単勝人気・単勝/複勝オッズを取得する。斤量・オッズは10倍の整数。
         あわせて RaceName(レース名)、Deadline(発売締切時刻 "HH:MM")、
-        RaceStatus(発売状態 RACE_STATUS_*)を取得する(追加の通信は発生しない)。
+        RaceStatus(発売状態 RACE_STATUS_*)を取得する。
         締切時刻だけでは購入可否が判断できないため RaceStatus も参照すること。
 
         海外開催は中央競馬へのログインが必要で、I-PAT が返す項目が国内より少ない。
@@ -770,156 +729,90 @@ def get_race_card(place : int, raceNo : int, raceCard : ST_RACECARD_DATA) -> int
         RaceName / Deadline / RaceStatus のみで、Wakuban / Sex / Age / Weight /
         JockeyName / Burden / TrainerName は 0 または空文字になる。
         指定した開催場がその日開催されていない場合は UNSUCCESS を返す。
-
-        ネイティブ側で確保されたメモリは本関数内で解放する。
         EntryData の各要素は ST_ENTRY_DETAIL で、馬名等の文字列フィールドは
         UTF-8 の bytes のため利用時に .decode('utf-8') する。
     '''
     tempRaceCardData = ST_RACECARD_DATA_INTERNAL()
 
-    # 出馬表を取得する
     returnValue = lib.GetRaceCard(place, raceNo, byref(tempRaceCardData))
+    try:
+        raceCard.Place = tempRaceCardData.Place
+        raceCard.RaceNo = tempRaceCardData.RaceNo
+        raceCard.OddsTime = tempRaceCardData.OddsTime.decode('ascii', errors='ignore')
+        raceCard.EntryCount = tempRaceCardData.EntryCount
+        raceCard.RaceName = tempRaceCardData.RaceName.decode('utf-8', errors='ignore')
+        # 発売締切時刻("HH:MM")と発売状態。海外開催でも取得できる
+        raceCard.Deadline = tempRaceCardData.Deadline.decode('ascii', errors='ignore')
+        raceCard.RaceStatus = tempRaceCardData.RaceStatus
 
-    # 返却用のデータに値を設定
-    raceCard.Place = tempRaceCardData.Place
-    raceCard.RaceNo = tempRaceCardData.RaceNo
-    raceCard.OddsTime = tempRaceCardData.OddsTime.decode('ascii', errors='ignore')
-    raceCard.EntryCount = tempRaceCardData.EntryCount
-    # レース名はUTF-8のbytesのためutf-8でデコードする(OddsTimeはascii)
-    raceCard.RaceName = tempRaceCardData.RaceName.decode('utf-8', errors='ignore')
-    # 発売締切時刻("HH:MM")と発売状態。海外開催でも取得できる
-    raceCard.Deadline = tempRaceCardData.Deadline.decode('ascii', errors='ignore')
-    raceCard.RaceStatus = tempRaceCardData.RaceStatus
+        if (returnValue & SUCCESS) == SUCCESS:
+            raceCard.EntryData.extend(_read_array(ST_ENTRY_DETAIL, tempRaceCardData.EntryData, tempRaceCardData.EntryCount))
 
-    # 取得失敗・明細なしはここで解放して戻る
-    if (returnValue & 1) != 1 or tempRaceCardData.EntryCount <= 0 or not tempRaceCardData.EntryData:
-        lib.ReleaseRaceCardData(byref(tempRaceCardData))
         return returnValue
-
-    # 出走馬明細(全て)を格納するためのバッファを確保(解放前に取り出す)
-    allEntryBytes = bytearray(string_at(tempRaceCardData.EntryData, \
-        sizeof(ST_ENTRY_DETAIL) * tempRaceCardData.EntryCount))
-
-    for i in range(tempRaceCardData.EntryCount):
-        # 1つ分の構造体データを格納するバッファを確保して情報を格納する
-        oneEntryBytes = bytearray(sizeof(ST_ENTRY_DETAIL))
-        for j in range(sizeof(ST_ENTRY_DETAIL)):
-            oneEntryBytes[j] = allEntryBytes[j + i * sizeof(ST_ENTRY_DETAIL)]
-
-        # 出走馬明細(1個)をインスタンスに変換して追加する
-        raceCard.EntryData.append(ST_ENTRY_DETAIL.from_buffer(oneEntryBytes, 0))
-
-    lib.ReleaseRaceCardData(byref(tempRaceCardData))
-
-    return returnValue
+    finally:
+        lib.ReleaseRaceCardData(byref(tempRaceCardData))
 
 def get_notice(notice : ST_NOTICE_DATA) -> int:
     '''
         お知らせ取得処理実行(中央競馬・地方競馬に対応)
-        強制表示お知らせ本文(Message)と、お知らせ一覧(ItemData)を取得する。
-        ネイティブ側で確保されたメモリは本関数内で解放する。
+        重要なお知らせの本文(Message)と、お知らせ一覧(ItemData)を取得する。
         ItemData の各要素は ST_NOTICE_ITEM で、Title 等の文字列フィールドは
         UTF-8 の bytes のため利用時に .decode('utf-8') する。
     '''
     tempNoticeData = ST_NOTICE_DATA_INTERNAL()
 
-    # お知らせを取得する
     returnValue = lib.GetNotice(byref(tempNoticeData))
+    try:
+        notice.Message = tempNoticeData.Message.decode('utf-8', errors='ignore')
+        notice.NoticeNo = tempNoticeData.NoticeNo.decode('utf-8', errors='ignore')
+        notice.NoticeType = tempNoticeData.NoticeType.decode('utf-8', errors='ignore')
+        notice.ItemCount = tempNoticeData.ItemCount
 
-    # 返却用のデータに値を設定
-    notice.Message = tempNoticeData.Message.decode('utf-8', errors='ignore')
-    notice.NoticeNo = tempNoticeData.NoticeNo.decode('utf-8', errors='ignore')
-    notice.NoticeType = tempNoticeData.NoticeType.decode('utf-8', errors='ignore')
-    notice.ItemCount = tempNoticeData.ItemCount
+        if (returnValue & SUCCESS) == SUCCESS:
+            notice.ItemData.extend(_read_array(ST_NOTICE_ITEM, tempNoticeData.ItemData, tempNoticeData.ItemCount))
 
-    # 取得失敗・一覧なしはここで解放して戻る
-    if (returnValue & 1) != 1 or tempNoticeData.ItemCount <= 0 or not tempNoticeData.ItemData:
-        lib.ReleaseNoticeData(byref(tempNoticeData))
         return returnValue
-
-    # お知らせ一覧(全て)を格納するためのバッファを確保(解放前に取り出す)
-    allItemBytes = bytearray(string_at(tempNoticeData.ItemData, \
-        sizeof(ST_NOTICE_ITEM) * tempNoticeData.ItemCount))
-
-    for i in range(tempNoticeData.ItemCount):
-        # 1つ分の構造体データを格納するバッファを確保して情報を格納する
-        oneItemBytes = bytearray(sizeof(ST_NOTICE_ITEM))
-        for j in range(sizeof(ST_NOTICE_ITEM)):
-            oneItemBytes[j] = allItemBytes[j + i * sizeof(ST_NOTICE_ITEM)]
-
-        # お知らせ一覧(1個)をインスタンスに変換して追加する
-        notice.ItemData.append(ST_NOTICE_ITEM.from_buffer(oneItemBytes, 0))
-
-    lib.ReleaseNoticeData(byref(tempNoticeData))
-
-    return returnValue
+    finally:
+        lib.ReleaseNoticeData(byref(tempNoticeData))
 
 def get_kaisai_list(kaisaiData : ST_KAISAI_DATA) -> int:
     '''
         本日開催されている開催場の一覧を取得する
 
         開催場ごとに、レース番号・発売締切時刻・発売状態・レース名も併せて返す。
-        ログイン済みの系統(中央・地方)と、中央にログインしていれば海外を対象とする。
+        ログイン済みの会場(中央・地方)と、中央にログインしていれば海外を対象とする。
 
-        系統ごとに1回ずつ、最大3回の通信で全開催場が得られるため、
+        1回の呼び出しで全開催場が得られるため、
         「どの開催場が開催中か」を調べるために get_race_card を
         開催場の数だけ呼ぶ必要はない。
 
-        片方の系統だけ失敗した場合は、取得できた分を返したうえで
+        一部だけ取得に失敗した場合は、取得できた分を返したうえで
         FAILED_CHUOU / FAILED_CHIHOU を立てる(SUCCESS と同時に立つ)。
         開催が1つも無い場合は KaisaiCount が 0 で成功を返す。
 
         KaisaiData の各要素は ST_KAISAI_ITEM で、その RaceData の各要素は
         ST_KAISAI_RACE。Deadline / RaceName は UTF-8 の bytes のため
         利用時に .decode('utf-8') する。
-
-        ネイティブ側で確保されたメモリは本関数内で解放する。
     '''
     tempKaisaiData = ST_KAISAI_DATA_INTERNAL()
 
     returnValue = lib.GetKaisaiList(byref(tempKaisaiData))
+    try:
+        items = []
+        if (returnValue & SUCCESS) == SUCCESS:
+            items = _read_array(ST_KAISAI_ITEM_INTERNAL, tempKaisaiData.KaisaiData, tempKaisaiData.KaisaiCount)
 
-    kaisaiData.KaisaiCount = tempKaisaiData.KaisaiCount
+        kaisaiData.KaisaiCount = len(items)
 
-    # 取得失敗・開催なしはここで解放して戻る
-    if (returnValue & 1) != 1 or tempKaisaiData.KaisaiCount <= 0 or not tempKaisaiData.KaisaiData:
-        kaisaiData.KaisaiCount = 0
-        lib.ReleaseKaisaiData(byref(tempKaisaiData))
-        return returnValue
+        for item in items:
+            races = _read_array(ST_KAISAI_RACE, item.RaceData, item.RaceCount)
 
-    # ネイティブ側の開催場配列をコピー(解放前に取り出す)
-    allItemBytes = bytearray(string_at(tempKaisaiData.KaisaiData, \
-        sizeof(ST_KAISAI_ITEM_INTERNAL) * tempKaisaiData.KaisaiCount))
-
-    for i in range(tempKaisaiData.KaisaiCount):
-        oneItemBytes = bytearray(sizeof(ST_KAISAI_ITEM_INTERNAL))
-        for j in range(sizeof(ST_KAISAI_ITEM_INTERNAL)):
-            oneItemBytes[j] = allItemBytes[j + i * sizeof(ST_KAISAI_ITEM_INTERNAL)]
-
-        oneItem = ST_KAISAI_ITEM_INTERNAL.from_buffer(oneItemBytes, 0)
-
-        tempItem = ST_KAISAI_ITEM()
-        tempItem.Place = oneItem.Place
-        tempItem.RaceCount = oneItem.RaceCount
-
-        # レースを持たない開催場があっても後続の開催場は正常に返るため打ち切らない
-        if oneItem.RaceCount <= 0 or not oneItem.RaceData:
-            tempItem.RaceCount = 0
+            tempItem = ST_KAISAI_ITEM()
+            tempItem.Place = item.Place
+            tempItem.RaceCount = len(races)
+            tempItem.RaceData.extend(races)
             kaisaiData.KaisaiData.append(tempItem)
-            continue
 
-        allRaceBytes = bytearray(string_at(oneItem.RaceData, \
-            sizeof(ST_KAISAI_RACE) * oneItem.RaceCount))
-
-        for r in range(oneItem.RaceCount):
-            oneRaceBytes = bytearray(sizeof(ST_KAISAI_RACE))
-            for j in range(sizeof(ST_KAISAI_RACE)):
-                oneRaceBytes[j] = allRaceBytes[j + r * sizeof(ST_KAISAI_RACE)]
-
-            tempItem.RaceData.append(ST_KAISAI_RACE.from_buffer(oneRaceBytes, 0))
-
-        kaisaiData.KaisaiData.append(tempItem)
-
-    lib.ReleaseKaisaiData(byref(tempKaisaiData))
-
-    return returnValue
+        return returnValue
+    finally:
+        lib.ReleaseKaisaiData(byref(tempKaisaiData))

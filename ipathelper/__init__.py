@@ -55,13 +55,11 @@ from .ipathelper import (
     LOG_CALLBACK,
     # クラス
     ST_TICKET_DATA, ST_PURCHASE_DATA,
-    ST_TICKET_DATA_DETAIL, ST_TICKET_DATA_INTERNAL,
-    ST_PURCHASE_DATA_INTERNAL, ST_BET_DATA, ST_BET_DATA_WIN5,
-    ST_ODDS_DATA, ST_ODDS_DETAIL, ST_ODDS_DATA_INTERNAL,
-    ST_RACECARD_DATA, ST_ENTRY_DETAIL, ST_RACECARD_DATA_INTERNAL,
-    ST_NOTICE_DATA, ST_NOTICE_ITEM, ST_NOTICE_DATA_INTERNAL,
+    ST_TICKET_DATA_DETAIL, ST_BET_DATA, ST_BET_DATA_WIN5,
+    ST_ODDS_DATA, ST_ODDS_DETAIL,
+    ST_RACECARD_DATA, ST_ENTRY_DETAIL,
+    ST_NOTICE_DATA, ST_NOTICE_ITEM,
     ST_KAISAI_DATA, ST_KAISAI_ITEM, ST_KAISAI_RACE,
-    ST_KAISAI_DATA_INTERNAL, ST_KAISAI_ITEM_INTERNAL,
     ST_VENUE_RESULT, ST_LAST_RESULT,
     # 関数
     login, logout, deposit, withdraw, get_purchase_data,
@@ -123,9 +121,9 @@ def _init():
     _core.lib.GetPurchaseData.argtypes = [c_void_p]
 
     _core.lib.ReleasePurchaseData.restype = None
-    _core.lib.ReleasePurchaseData.argtypes = [POINTER(ST_PURCHASE_DATA_INTERNAL)]
+    _core.lib.ReleasePurchaseData.argtypes = [POINTER(_core.ST_PURCHASE_DATA_INTERNAL)]
 
-    # 第1引数(開催場)はネイティブ側が unsigned short。
+    # 第1引数(開催場)は unsigned short。
     # 残りの1バイト引数は unsigned char のため c_ubyte を使う。
     _core.lib.GetBetInstance.restype = c_uint
     _core.lib.GetBetInstance.argtypes = [c_ushort, c_ubyte, c_ushort, c_ubyte, c_ubyte, c_ubyte, c_ubyte, c_uint, c_char_p, c_void_p]
@@ -142,7 +140,7 @@ def _init():
     _core.lib.BetWin5Auto.restype = c_uint
     _core.lib.BetWin5Auto.argtypes = [c_ubyte, c_char_p, c_ushort, c_uint, c_ushort, c_ubyte, c_ubyte]
 
-    # 入金額はネイティブ側が unsigned int。c_ushort にすると 65,535 円を超える
+    # 入金額は unsigned int。c_ushort にすると 65,535 円を超える
     # 自動入金額が切り捨てられる。
     _core.lib.SetAutoDepositFlag.restype = c_uint
     _core.lib.SetAutoDepositFlag.argtypes = [c_bool, c_uint, c_ushort]
@@ -151,25 +149,25 @@ def _init():
     _core.lib.GetOdds.argtypes = [c_ushort, c_ubyte, c_ubyte, c_void_p]
 
     _core.lib.ReleaseOddsData.restype = None
-    _core.lib.ReleaseOddsData.argtypes = [POINTER(ST_ODDS_DATA_INTERNAL)]
+    _core.lib.ReleaseOddsData.argtypes = [POINTER(_core.ST_ODDS_DATA_INTERNAL)]
 
     _core.lib.GetRaceCard.restype = c_uint
     _core.lib.GetRaceCard.argtypes = [c_ushort, c_ubyte, c_void_p]
 
     _core.lib.ReleaseRaceCardData.restype = None
-    _core.lib.ReleaseRaceCardData.argtypes = [POINTER(ST_RACECARD_DATA_INTERNAL)]
+    _core.lib.ReleaseRaceCardData.argtypes = [POINTER(_core.ST_RACECARD_DATA_INTERNAL)]
 
     _core.lib.GetNotice.restype = c_uint
     _core.lib.GetNotice.argtypes = [c_void_p]
 
     _core.lib.ReleaseNoticeData.restype = None
-    _core.lib.ReleaseNoticeData.argtypes = [POINTER(ST_NOTICE_DATA_INTERNAL)]
+    _core.lib.ReleaseNoticeData.argtypes = [POINTER(_core.ST_NOTICE_DATA_INTERNAL)]
 
     _core.lib.GetKaisaiList.restype = c_uint
     _core.lib.GetKaisaiList.argtypes = [c_void_p]
 
     _core.lib.ReleaseKaisaiData.restype = None
-    _core.lib.ReleaseKaisaiData.argtypes = [POINTER(ST_KAISAI_DATA_INTERNAL)]
+    _core.lib.ReleaseKaisaiData.argtypes = [POINTER(_core.ST_KAISAI_DATA_INTERNAL)]
 
     # 以下の3つは後から追加された関数。旧版のDLLでも import は成功するよう、
     # 存在するときだけ設定する(無い場合は呼び出した時点でエラーになる)。
@@ -197,12 +195,10 @@ def _uninit():
 
         DLL を解放する前にログコールバックを解除する。解除せずに解放すると、
         DLL 内から既に無効な Python のコールバックを呼ぶ可能性がある。
-        SetLogCallback は DLL 側で排他ロックを取るため、戻った時点で
-        実行中のコールバックは存在しない。
 
         なお logout() はここでは呼ばない。終了処理で通信を始めると
-        プロセスの終了が長時間ブロックされ得るため、サーバ側のセッションを
-        確実に閉じたい場合は利用者側で logout() を呼ぶこと。
+        プロセスの終了が長時間ブロックされ得るため、I-PAT から
+        確実にログアウトしたい場合は利用者側で logout() を呼ぶこと。
     '''
     if _core.lib is None:
         return
