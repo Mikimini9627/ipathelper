@@ -18,7 +18,7 @@ ipathelper
 - Windows 32bit / 64bit 環境で動作
 
 `GitHub <https://github.com/Mikimini9627/ipathelper_dll>`__ では Python 以外の利用例も公開しています。
-詳細な関数仕様については `関数仕様書 <https://github.com/Mikimini9627/ipathelper_dll/blob/main/builds/%E9%96%A2%E6%95%B0%E4%BB%95%E6%A7%98%E6%9B%B8.md>`__ を参照してください。
+詳細な関数仕様については `関数仕様書 <https://github.com/Mikimini9627/ipathelper_dll/blob/master/builds/%E9%96%A2%E6%95%B0%E4%BB%95%E6%A7%98%E6%9B%B8.md>`__ を参照してください。
 
 .. note::
 
@@ -948,7 +948,7 @@ set_auto_deposit_flag
 get_bet_instance
 ================
 
-買い目文字列を解析し、 ``bet()`` に渡す``ST_BET_DATA`` を構築します。
+買い目文字列を解析し、 ``bet()`` に渡す ``ST_BET_DATA`` を構築します。
 
 .. code-block:: python
 
@@ -1090,7 +1090,7 @@ bet
 get_bet_instance_win5
 =====================
 
-WIN5 の買い目文字列を解析し、 ``bet_win5()`` に渡す``ST_BET_DATA_WIN5`` を構築します。
+WIN5 の買い目文字列を解析し、 ``bet_win5()`` に渡す ``ST_BET_DATA_WIN5`` を構築します。
 
 .. code-block:: python
 
@@ -1397,8 +1397,8 @@ get_race_card
 - ネイティブ側のメモリは関数内部で自動解放されます。利用者側での解放は不要です。
 - ``raceCard.EntryData`` の各要素は ``ST_ENTRY_DETAIL`` です。
 - ``raceCard.RaceName`` はレース名（**UTF-8 の文字列**）です。取得できない場合は空文字です。
-- ``raceCard.Deadline`` は**発売締切時刻**（``"HH:MM"``）です。取得できない場合は空文字です。
-- ``raceCard.RaceStatus`` はそのレースの**発売状態**です（``RACE_STATUS_ON_SALE`` =0 発売中 / ``RACE_STATUS_CLOSED`` =1 発売終了 / ``RACE_STATUS_CANCELED`` =2 発売中止 / ``RACE_STATUS_BEFORE_SALE`` =3 発売前 / ``RACE_STATUS_UNKNOWN`` =0xFF 取得できなかった）。締切時刻だけでは購入可否が判断できないため併せて参照してください。
+- ``raceCard.Deadline`` は **発売締切時刻** （``"HH:MM"``）です。取得できない場合は空文字です。
+- ``raceCard.RaceStatus`` はそのレースの **発売状態** です（``RACE_STATUS_ON_SALE`` =0 発売中 / ``RACE_STATUS_CLOSED`` =1 発売終了 / ``RACE_STATUS_CANCELED`` =2 発売中止 / ``RACE_STATUS_BEFORE_SALE`` =3 発売前 / ``RACE_STATUS_UNKNOWN`` =0xFF 取得できなかった）。締切時刻だけでは購入可否が判断できないため併せて参照してください。
 - ``RaceName`` ・ ``Deadline`` ・ ``RaceStatus`` の取得に **追加の通信は発生しません**\ 。
 - 馬名・騎手名・調教師名などの文字列フィールドは **UTF-8 の bytes** です。利用時は ``.decode('utf-8')`` してください。
 - 斤量・オッズは 10 倍の整数で格納されます。実際の値は ``/ 10.0``。
@@ -1921,8 +1921,8 @@ HorseNo の列の意味（方式 × 式別）
 WIN5 の明細
 ===========
 
-``BetFlag`` が ``BETFLAG_WIN5`` の明細では、``HorseNo1`` 〜 ``HorseNo5`` が**
-第 1〜第 5 レースの馬番**\ に対応します。
+``BetFlag`` が ``BETFLAG_WIN5`` の明細では、``HorseNo1`` 〜 ``HorseNo5`` が
+**第 1〜第 5 レースの馬番** に対応します。
 レース単位の情報を持たないため、``Kaisai`` ・ ``RaceNo`` ・ ``Week`` ・ ``Method`` ・ ``Type``
 には **意味のある値が入りません**\ （すべて ``0xFF`` = 255）。
 
@@ -2478,7 +2478,7 @@ DLL を更新していないタイミングで公開したい場合は、GitHub 
    * - 入力
      - 意味
    * - ``target``
-     - ``pypi``（既定）または ``testpypi``
+     - ``pypi`` （既定）または ``testpypi``
    * - ``dryrun``
      - ``true`` にするとバージョン更新も公開も行わず、ビルドのみ確認する
 
